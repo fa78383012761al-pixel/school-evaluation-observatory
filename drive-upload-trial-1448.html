@@ -1,0 +1,276 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="strict-origin-when-cross-origin"><title>تجربة رفع المرصد إلى درايف</title><style>
+:root{font:17px/1.65 system-ui,sans-serif;color:#173932;background:#f1f8f5}body{margin:0;padding:25px}main,dialog{max-width:35rem;background:white;padding:1.35rem;border:1px solid #ccdfd7;border-radius:18px;margin:4vh auto}dialog{width:min(32rem,calc(100vw - 4.3rem));margin:auto;max-height:85dvh;overflow:auto;box-sizing:content-box;color:inherit}dialog::backdrop{background:#12292299}h1,h2{line-height:1.25;margin:.2em 0 .65em}.actions{display:flex;gap:.6rem;flex-wrap:wrap;margin:.65em 0}.btn,input[type=file]::file-selector-button{padding:.55em .85em;background:#e7f2ed;color:#173932;border:1px solid #b5d3c5;border-radius:.65em;font:inherit;cursor:pointer}.primary{color:white;background:#136a55}.btn:disabled{opacity:.5;cursor:not-allowed}.noticebox,[role=status]{padding:.6em .8em;background:#f1f8f5;border-radius:.65em}.field{max-width:100%;box-sizing:border-box}input[type=file]{font:inherit;max-width:100%}[hidden]{display:none!important}small{display:block;margin-top:1em;color:#456254}
+</style><body><main><h1>تجربة الرفع إلى درايف</h1><p>هذه صفحة اختبار منفصلة عن المرصد. ترفع ملفًا نصيًا وهميًا واحدًا إلى المؤشر <bdi dir="ltr">1-1-1-1</bdi>، ولا تغيّر حالة المؤشر أو صلاحيات المجلد.</p><p class="noticebox">أي شخص لديه رابط المجلد يستطيع قراءة ملف الاختبار. لا ترفع أي معلومات حقيقية.</p><label for="setup">اختر ملف الإعداد المرفق:</label><div class="actions"><input type="file" accept=".json,application/json" id="setup"><button class="btn primary" id="begin" disabled>متابعة الإعداد</button></div><p id="message" role="status" aria-live="polite">بعد اختيار ملف الإعداد، ستحتاج إلى مفتاح أداة الاختيار وتسجيل الدخول في Google.</p><small>لا تدخل كلمة مرور، رمز تحقق، أو Client Secret. مفتاح أداة الاختيار يبقى في ذاكرة الصفحة حتى إغلاقها.</small></main><script type="module">// Local prototype, not deployed. No live credentials or destination IDs.
+const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const API = 'https://www.googleapis.com/drive/v3/';
+const FOLDER = 'application/vnd.google-apps.folder';
+const ID = /^[A-Za-z0-9_-]{10,150}$/;
+const MAX = 5_000_000;
+class DriveError extends Error {
+  constructor(code, status = 0) { super(code); this.code = code; this.status = status; }
+}
+function folderId(url) {
+  const match = typeof url === 'string' && url.match(/^https:\/\/drive\.google\.com\/drive\/folders\/([A-Za-z0-9_-]{10,100})$/);
+  if (!match) throw new DriveError('mapping');
+  return match[1];
+}
+function validateConfigMetadata(c) {
+  if (!c || c.format !== 'observatory-drive-upload' || c.version !== 1 ||
+      !/^\d{5,30}$/.test(c.projectNumber) || !/^[\w-]{15,120}\.apps\.googleusercontent\.com$/.test(c.clientId) ||
+      !/^[\w.+-]{1,100}@[\w.-]{3,140}$/.test(c.owner) ||
+      typeof c.root !== 'string' || !ID.test(c.root) || !['private','link-trial'].includes(c.mode)) throw new DriveError('config');
+  return {format:c.format, version:c.version, projectNumber:c.projectNumber, clientId:c.clientId,
+    owner:c.owner.toLowerCase(), root:c.root, mode:c.mode};
+}
+function validateConfig(c) {
+  const safe=validateConfigMetadata(c);
+  if (!/^[\w-]{25,100}$/.test(c.browserKey)) throw new DriveError('config');
+  return {...safe,browserKey:c.browserKey};
+}
+const newSession = ({fetcher=fetch, now=Date.now}={}) => {
+  let token = '', expires = 0;
+  function clear() { token = ''; expires = 0; }
+  function setToken(reply, hasScope) {
+    clear();
+    if (!reply?.access_token || !hasScope || !Number.isFinite(Number(reply.expires_in)) || Number(reply.expires_in) < 30) throw new DriveError('auth');
+    token = reply.access_token;
+    expires = now() + Number(reply.expires_in) * 1000 - 10_000;
+  }
+  function getToken() {
+    if (!token || expires <= now()) { clear(); throw new DriveError('auth'); }
+    return token;
+  }
+  async function api(url, options={}) {
+    const headers = new Headers(options.headers);
+    headers.set('Authorization','Bearer ' + getToken());
+    let response;
+    try {
+      response = await fetcher(url, {...options, headers, redirect:'error', cache:'no-store', credentials:'omit',
+        referrerPolicy:'no-referrer', signal:options.signal ?? AbortSignal.timeout(90_000)});
+    } catch { throw new DriveError('network'); }
+    if (!response.ok) {
+      if (response.status===401) clear();
+      let reason;
+      try { reason=(await response.json())?.error?.errors?.[0]?.reason; } catch {}
+      const code = {'storageQuotaExceeded':'quota','rateLimitExceeded':'rate','userRateLimitExceeded':'rate','dailyLimitExceeded':'rate'}[reason];
+      throw new DriveError(code || 'http', response.status);
+    }
+    try { return await response.json(); } catch { throw new DriveError('reply'); }
+  }
+  async function assertAccount(expected) {
+    const {user} = await api(API + 'about?fields=user(emailAddress)');
+    if (String(user?.emailAddress || '').toLowerCase() !== expected) { clear(); throw new DriveError('account'); }
+  }
+  async function verifyPrivateFolder(folder, expectedCode, expectedParent, allowTrialLink = false) {
+    let f;
+    try {
+      f = await api(API + `files/${folder}?fields=id,name,mimeType,trashed,parents,ownedByMe,capabilities(canAddChildren,canShare)`);
+    } catch (e) {
+      if (e.code==='http' && [403,404].includes(e.status)) throw new DriveError('picker');
+      throw e;
+    }
+    const prefix = f.name?.match(/^(\d+\.\d+\.\d+\.\d+)\s+-\s+/)?.[1]?.split('.').map(Number).join('-');
+    if (f.id!==folder || f.mimeType!==FOLDER || f.trashed!==false || prefix!==expectedCode ||
+        f.parents?.length!==1 || f.parents[0]!==expectedParent || !f.ownedByMe ||
+        !f.capabilities?.canAddChildren || !f.capabilities?.canShare) throw new DriveError('folder');
+    const perms=await api(API + `files/${folder}/permissions?fields=nextPageToken,permissions(type,role,allowFileDiscovery,deleted)&pageSize=100`);
+    if (perms.nextPageToken || !Array.isArray(perms.permissions) ||
+        !perms.permissions.some(p=>p.type==='user'&&p.role==='owner'&&!p.deleted) ||
+        perms.permissions.some(p=>!p.deleted&&!(p.type==='user'||p.type==='group'||
+          (allowTrialLink&&p.type==='anyone'&&p.role==='reader'&&p.allowFileDiscovery===false)))) throw new DriveError('shared');
+    return f;
+  }
+  async function generateId() {
+    const {ids} = await api(API+'files/generateIds?count=1&space=drive&type=files');
+    if (!ID.test(ids?.[0] || '')) throw new DriveError('reply');
+    return ids[0];
+  }
+  async function upload(file, folder, pendingId) {
+    if (!file?.size || file.size > MAX) throw new DriveError('size');
+    if (!ID.test(folder) || !ID.test(pendingId)) throw new DriveError('mapping');
+    const name = String(file.name || '').replace(/[\x00-\x1f/\\]/g,'_').slice(0,255);
+    if (!name) throw new DriveError('name');
+    const fields='id,name,parents,size';
+    const b='drive-'+crypto.randomUUID();
+    const body = new Blob([
+      `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+      JSON.stringify({id:pendingId,name,parents:[folder]}),
+      `\r\n--${b}\r\nContent-Type: application/octet-stream\r\n\r\n`, file, `\r\n--${b}--\r\n`
+    ], {type:`multipart/related; boundary=${b}`});
+    let result;
+    try {
+      result=await api(`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=${fields}`, {method:'POST', body});
+    } catch (e) {
+      if (e.status!==409 && e.code!=='network' && e.status<500) throw e;
+      try { result=await api(API+`files/${pendingId}?fields=${fields}`); }
+      catch { throw new DriveError('uncertain'); }
+    }
+    if (result.id!==pendingId || result.parents?.length!==1 || result.parents[0]!==folder ||
+        result.name!==name || String(result.size)!==String(file.size)) throw new DriveError('uncertain');
+    return result.id;
+  }
+  return {setToken,getToken,clear,assertAccount,verifyPrivateFolder,generateId,upload};
+};
+// Browser UI for staged upload; optional Google initialization only after the user opens its dialog.
+const errors = {
+  auth:'سجّل الدخول بحساب درايف الجديد أولًا.', config:'ملف إعداد الرفع غير صالح.',
+  mapping:'ملف الربط لا يطابق مجلدات الرفع المعتمدة. راجع إعدادات المرصد.',
+  account:'لم يتمّ الربط. اختر حساب قوقل الجديد المخصّص للشواهد.',
+  folder:'لا يمكن تأكيد مجلد هذا المؤشر أو صلاحية الرفع إليه. لم يُرفع الملف.',
+  shared:'مشاركة هذا المجلد لا تطابق إعداد الرفع. لم يُرفع الملف.',
+  picker:'اضغط «اختيار مجلد المؤشر» واسمح للمرصد بالوصول إلى المجلد المحدد فقط.',
+  wrong:'المجلد المختار ليس مجلد هذا المؤشر. لم يُرفع الملف.',
+  size:'اختر ملفًا حجمه أكبر من صفر وحتى ٥ ميغابايت.',
+  quota:'مساحة التخزين في درايف غير كافية. لم يُرفع الملف.',
+  rate:'توقّف درايف عن استقبال الطلبات مؤقتًا. حاول لاحقًا.',
+  network:'تعذّر الاتصال بدرايف. تحقّق من الاتصال ثم حاول مرة أخرى.',
+  uncertain:'تعذّر تأكيد الرفع. اضغط «تحقّق أو أعد المحاولة» للملف نفسه حتى لا تتكرر النسخة.',
+  reply:'لم يصل تأكيد من درايف.',
+};
+let sdk;
+const script = (src) => new Promise((resolve,reject)=>{
+  const s=document.createElement('script');s.src=src;s.async=true;s.referrerPolicy='origin';
+  const timer=setTimeout(()=>{s.remove();reject(new DriveError('network'));},10_000);
+  s.onload=()=>{clearTimeout(timer);resolve();};
+  s.onerror=()=>{clearTimeout(timer);s.remove();reject(new DriveError('network'));};
+  document.head.append(s);
+});
+function loadGoogle(){
+  if(!sdk) sdk=Promise.all([
+    globalThis.google?.accounts?.oauth2 ? null : script('https://accounts.google.com/gsi/client'),
+    (globalThis.gapi ? Promise.resolve() : script('https://apis.google.com/js/api.js')).then(()=>new Promise((resolve,reject)=>
+      globalThis.gapi.load('picker',{callback:resolve,onerror:()=>reject(new DriveError('network')),timeout:10_000,ontimeout:()=>reject(new DriveError('network'))})))
+  ]).catch(e=>{sdk=null;throw e;});
+  return sdk;
+}
+function enterPickerKey(){
+  const d=document.createElement('dialog');
+  d.setAttribute('aria-label','إعداد أداة اختيار مجلد درايف');
+  d.innerHTML=`<form method="dialog" autocomplete="off"><h2>مفتاح أداة اختيار المجلد</h2><p>استخدم مفتاح Google Picker المقيّد لهذا الموقع. يُستخدم في هذه الصفحة فقط حتى إغلاقها. لا تدخل كلمة مرور أو سر OAuth.</p><p><label>مفتاح أداة الاختيار <input type="password" name="picker-key" class="field" maxlength="100" autocomplete="off" spellcheck="false" dir="ltr"></label></p><div class="actions"><button class="btn" value="cancel">إلغاء</button><button class="btn primary" value="ok">متابعة</button></div></form>`;
+  const focus=document.activeElement;
+  document.body.append(d);d.showModal();
+  return new Promise(resolve=>d.addEventListener('close',()=>{
+    const field=d.querySelector('input'), value=d.returnValue==='ok'?field.value.trim():null;
+    field.value='';d.remove();if(focus?.isConnected)focus.focus();resolve(value);
+  },{once:true}));
+}
+function openDriveUpload({config, getLinks, indicator, show, launch}){
+  const opts=validateConfig(config), sess=newSession(), trial=opts.mode==='link-trial';
+  const dummy = new File(['School observatory upload test. Synthetic data only.\n'], 'اختبار رفع المرصد.txt', {type:'text/plain'}); const runKey = 'observatory-drive-trial:'+setupHash;
+  const d=document.createElement('dialog');
+  d.setAttribute('aria-labelledby','drive-upload-title');
+  d.innerHTML=`<h2 id="drive-upload-title">رفع شاهد إلى درايف</h2><p id="drive-upload-indicator"></p>
+  <p>يُحفظ الملف في مجلد هذا المؤشر على درايف، ولا يغيّر حالة التنفيذ.</p>
+  <p data-drive-status role="status" aria-live="polite"></p>
+  <div class="actions"><button class="btn" type="button" data-drive-connect>تسجيل الدخول بقوقل</button>
+  <button class="btn" type="button" data-drive-picker hidden>اختيار مجلد المؤشر</button></div>
+  ${trial?'<p class="noticebox" data-drive-warning>وضع تجريبي. أي شخص لديه رابط المجلد يستطيع مشاهدة الملف. ارفع ملفًا وهميًا فقط، بدون معلومات خاصة.</p><p><label><input type="checkbox" data-drive-ack> الملف للتجربة ولا يتضمن معلومات خاصة</label></p>':''}
+  <p>الملف الوحيد المتاح: <b>اختبار رفع المرصد.txt</b>. الملف جاهز ولا تحتاج إلى اختيار ملف من جهازك.</p>
+  <div class="actions"><button class="btn primary" type="button" data-drive-send disabled>رفع إلى درايف</button>
+  <button class="btn" type="button" data-drive-close>إغلاق</button></div>`;
+  const find=(key)=>d.querySelector(`[data-drive-${key}]`);
+  const destLabel=d.querySelector('#drive-upload-indicator'), isolatedCode=document.createElement('bdi');
+  isolatedCode.dir='ltr';isolatedCode.textContent=indicator.code;
+  destLabel.append('المؤشر ',isolatedCode,' · ',indicator.label);
+  const status=find('status'), sign=find('connect'), pick=find('picker'), ack=find('ack'), send=find('send'), close=find('close');
+  let client, picker, working=false, ready=false, uncertain=false, pending, finished=false; try{const prior=localStorage.getItem(runKey);if(prior==='done')finished=true;else if(prior)pending=prior;}catch{finished=true;}
+  const initial=getLinks();
+  function target(){
+    const links=getLinks(), root=folderId(links.root), folder=folderId(links['i:'+indicator.code]), parent=folderId(links['s:'+indicator.standard]);
+    if(root!==opts.root || links['i:'+indicator.code]!==initial['i:'+indicator.code] ||
+      links['s:'+indicator.standard]!==initial['s:'+indicator.standard]) throw new DriveError('mapping');
+    return {folder,parent};
+  }
+  const error=(e)=>{status.textContent=errors[e.code] || 'تعذّر إكمال الرفع. راجع الربط وحاول لاحقًا.';};
+  function controls(){
+    sign.disabled=working||!client||finished; pick.disabled=working||finished; if(ack)ack.disabled=working||finished;
+    send.disabled=working||!ready||finished||(trial&&!ack.checked); close.disabled=working;
+  }
+  async function verify(){
+    const dest=target();
+    try { await sess.verifyPrivateFolder(dest.folder,indicator.code,dest.parent,trial); ready=true; pick.hidden=true; status.textContent='تم التحقق من مجلد المؤشر. أكّد أن الملف وهمي ثم اضغط «رفع إلى درايف».'; }
+    catch(e){ready=false;pick.hidden=e.code!=='picker';throw e;}
+  }
+  async function authorized(res){
+    if(!d.open)return;
+    try{
+      sess.setToken(res,google.accounts.oauth2.hasGrantedAllScopes(res,SCOPE));
+      await sess.assertAccount(opts.owner);
+      await verify();
+    }catch(e){error(e);}finally{working=false;controls();}
+  }
+  sign.onclick=()=>{
+    working=true;ready=false;pick.hidden=true;controls();
+    status.textContent='أكمل تسجيل الدخول في نافذة قوقل.';
+    try{client.requestAccessToken({prompt:'select_account'});}catch(e){working=false;error(e);controls();}
+  };
+  pick.onclick=()=>{
+    try{
+      const {folder,parent}=target(), token=sess.getToken();
+      const p=google.picker;
+      const view=new p.DocsView(p.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true).setMode(p.DocsViewMode.LIST).setParent(parent);
+      picker=new p.PickerBuilder().addView(view).setAppId(opts.projectNumber).setDeveloperKey(opts.browserKey)
+        .setOAuthToken(token).setOrigin(location.origin).setLocale('ar').hideTitleBar().setCallback(async r=>{
+          const a=r[p.Response.ACTION];
+          if ([p.Action.CANCEL,p.Action.PICKED].includes(a) && !d.open && d.isConnected) { d.returnValue=''; d.showModal(); }
+          if (a===p.Action.CANCEL){status.textContent='أُلغي اختيار المجلد. لم يُرفع أي ملف.';return;}
+          if (a!==p.Action.PICKED||!d.isConnected)return;
+          const selection=r[p.Response.DOCUMENTS];
+          if (selection?.length!==1 || selection[0][p.Document.ID]!==folder){error(new DriveError('wrong'));return;}
+          working=true;controls();
+          try{await verify();}catch(e){error(e);}finally{working=false;controls();}
+        }).build();
+      // A modal in the top layer would leave the Picker overlay inert behind it.
+      d.close('picker');
+      picker.setVisible(true);
+    }catch(e){if(!d.open){d.returnValue='';d.showModal();}error(e);}
+  };
+  if(ack)ack.onchange=controls;
+  send.onclick=async()=>{
+    const file=dummy; if(finished || localStorage.getItem(runKey)==='done')return;
+    if(trial&&!ack.checked)return;
+    if(!file||file.size<1||file.size>MAX){error(new DriveError('size'));return;}
+    working=true;controls();status.textContent='جارٍ التحقق من المجلد والرفع إلى درايف…';
+    try{
+      await verify();
+      const {folder}=target();
+      const saved=localStorage.getItem(runKey); if(saved==='done')return;
+      pending ||= saved || await sess.generateId(); localStorage.setItem(runKey,pending);
+      if (target().folder!==folder) throw new DriveError('mapping');
+      await sess.upload(file,folder,pending);
+      finished=true; localStorage.setItem(runKey,'done'); if(ack)ack.checked=false;
+      status.textContent='تم رفع الشاهد إلى مجلد المؤشر في درايف.';show('تم رفع الشاهد إلى مجلد المؤشر في درايف.');
+    }catch(e){
+      if(e.code==='uncertain'){uncertain=true;send.textContent='تحقّق أو أعد المحاولة';}
+      if(e.code==='auth'||e.status===401){ready=false;pick.hidden=true;error(new DriveError('auth'));}else error(e);
+    }finally{working=false;controls();}
+  };
+  close.onclick=()=>d.close('done');
+  d.addEventListener('cancel',e=>{if(working)e.preventDefault();});
+  d.addEventListener('close',()=>{
+    if(d.returnValue==='picker')return;
+    picker?.setVisible(false);sess.clear();d.remove();launch?.focus();
+  });
+  document.body.append(d);d.showModal();status.textContent=finished?'لقد انتهت التجربة على هذا المتصفح. لا تكرر الرفع.':'جارٍ تحضير نافذة تسجيل الدخول…';controls();if(finished)return;
+  try{target();}catch(e){error(e);return;}
+  loadGoogle().then(()=>{
+    if(!d.open)return;
+    client=google.accounts.oauth2.initTokenClient({client_id:opts.clientId,scope:SCOPE,
+      include_granted_scopes:false,callback:authorized,error_callback:()=>{working=false;status.textContent='أُغلقت نافذة تسجيل الدخول أو لم تفتح. حاول مرة أخرى.';controls();}});
+    status.textContent='سجّل الدخول بحساب قوقل المخصّص للشواهد.';controls();
+  }).catch(error);
+}
+
+const setupHash="ce341c5d9d8382401c3c9d30ea3251ff4c954071d2d9e0f63bdeed353dec5b18";
+const setup=document.querySelector('#setup'), begin=document.querySelector('#begin'), message=document.querySelector('#message');
+const tell=t=>{message.textContent=t;};
+setup.onchange=()=>{begin.disabled=!setup.files.length;};
+begin.onclick=async()=>{const f=setup.files[0];if(!f||f.size>4096)return;begin.disabled=true;
+ try {const bytes=await f.arrayBuffer();const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');if(hash!==setupHash)throw new Error();
+ const c=JSON.parse(new TextDecoder().decode(bytes)),meta=validateConfigMetadata(c);if(!ID.test(c.parent)||!ID.test(c.folder)||meta.mode!=='link-trial')throw new Error();
+ const browserKey=await enterPickerKey();if(!browserKey)return; if(!/^AIza[A-Za-z0-9_-]{30,}$/.test(browserKey)){tell('أدخل مفتاح أداة Google Picker المقيّد للموقع، وليس Client Secret.');return;}
+ const drive='https://drive.google.com/drive/folders/';const links=Object.freeze({root:drive+meta.root,'s:01-1':drive+c.parent,'i:1-1-1-1':drive+c.folder});
+ openDriveUpload({config:{...meta,browserKey},getLinks:()=>links,indicator:{code:'1-1-1-1',standard:'01-1',label:'الخطة التشغيلية الشاملة'},show:tell,launch:begin});
+ }catch{tell('ملف الإعداد غير مطابق. اختر الملف المرفق كما هو.');}finally{begin.disabled=!setup.files.length;}
+};
+</script></body></html>
