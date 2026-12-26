@@ -1,6 +1,6 @@
 <!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="strict-origin-when-cross-origin"><title>تجربة رفع المرصد إلى درايف</title><style>
-:root{font:17px/1.65 system-ui,sans-serif;color:#173932;background:#f1f8f5}body{margin:0;padding:25px}main,dialog{max-width:35rem;background:white;padding:1.35rem;border:1px solid #ccdfd7;border-radius:18px;margin:4vh auto}dialog{width:min(32rem,calc(100vw - 4.3rem));margin:auto;max-height:85dvh;overflow:auto;box-sizing:content-box;color:inherit}dialog::backdrop{background:#12292299}h1,h2{line-height:1.25;margin:.2em 0 .65em}.actions{display:flex;gap:.6rem;flex-wrap:wrap;margin:.65em 0}.btn,input[type=file]::file-selector-button{padding:.55em .85em;background:#e7f2ed;color:#173932;border:1px solid #b5d3c5;border-radius:.65em;font:inherit;cursor:pointer}.primary{color:white;background:#136a55}.btn:disabled{opacity:.5;cursor:not-allowed}.noticebox,[role=status]{padding:.6em .8em;background:#f1f8f5;border-radius:.65em}.field{max-width:100%;box-sizing:border-box}input[type=file]{font:inherit;max-width:100%}[hidden]{display:none!important}small{display:block;margin-top:1em;color:#456254}
-</style><body><main><h1>تجربة الرفع إلى درايف</h1><p>هذه صفحة اختبار منفصلة عن المرصد. ترفع ملفًا نصيًا وهميًا واحدًا إلى المؤشر <bdi dir="ltr">1-1-1-1</bdi>، ولا تغيّر حالة المؤشر أو صلاحيات المجلد.</p><p class="noticebox">أي شخص لديه رابط المجلد يستطيع قراءة ملف الاختبار. لا ترفع أي معلومات حقيقية.</p><label for="setup">اختر ملف الإعداد المرفق:</label><div class="actions"><input type="file" accept=".json,application/json" id="setup"><button class="btn primary" id="begin" disabled>متابعة الإعداد</button></div><p id="message" role="status" aria-live="polite">بعد اختيار ملف الإعداد، ستحتاج إلى مفتاح أداة الاختيار وتسجيل الدخول في Google.</p><small>لا تدخل كلمة مرور، رمز تحقق، أو Client Secret. مفتاح أداة الاختيار يبقى في ذاكرة الصفحة حتى إغلاقها.</small></main><script type="module">// Local prototype, not deployed. No live credentials or destination IDs.
+:root{font:17px/1.65 system-ui,sans-serif;color:#173932;background:#f1f8f5}body{margin:0;padding:25px}main,dialog{max-width:35rem;background:white;padding:1.35rem;border:1px solid #ccdfd7;border-radius:18px;margin:4vh auto}dialog{width:min(32rem,calc(100vw - 4.3rem));margin:auto;max-height:85dvh;overflow:auto;box-sizing:content-box;color:inherit}dialog::backdrop{background:#12292299}h1,h2{line-height:1.25;margin:.2em 0 .65em}.actions{display:flex;gap:.6rem;flex-wrap:wrap;margin:.65em 0}.btn,input[type=file]::file-selector-button{padding:.55em .85em;background:#e7f2ed;color:#173932;border:1px solid #b5d3c5;border-radius:.65em;font:inherit;cursor:pointer}.primary{color:white;background:#136a55}.btn:disabled{opacity:.5;cursor:not-allowed}.noticebox,[role=status]{padding:.6em .8em;background:#f1f8f5;border-radius:.65em}.field{max-width:100%;box-sizing:border-box}#setup-code{width:min(100%,20rem);font:inherit;padding:.55em .65em;border:1px solid #a6c1b6;border-radius:.6em}input[type=file]{font:inherit;max-width:100%}[hidden]{display:none!important}small{display:block;margin-top:1em;color:#456254}
+</style><body><main><h1>تجربة الرفع إلى درايف</h1><p>هذه صفحة اختبار منفصلة عن المرصد. ترفع ملفًا نصيًا وهميًا واحدًا إلى المؤشر <bdi dir="ltr">1-1-1-1</bdi>، ولا تغيّر حالة المؤشر أو صلاحيات المجلد.</p><p class="noticebox">أي شخص لديه رابط المجلد يستطيع قراءة ملف الاختبار. لا ترفع أي معلومات حقيقية.</p><label for="setup-code">رمز إعداد الاختبار:</label><div class="actions"><input id="setup-code" class="field" type="password" autocomplete="off" spellcheck="false" maxlength="1024" dir="ltr" aria-describedby="message" placeholder="الصق الرمز المرسل لك"><button class="btn primary" id="begin" disabled>متابعة الإعداد</button></div><details><summary>أو اختر ملف الإعداد السابق</summary><p><label for="setup">ملف الإعداد:</label> <input type="file" id="setup" aria-describedby="message"></p></details><p id="message" role="status" aria-live="polite">انسخ رمز إعداد الاختبار من رسالتك الخاصة والصقه هنا. لا تحتاج إلى تنزيل ملف.</p><small>لا تدخل كلمة مرور، رمز تحقق، أو Client Secret. مفتاح أداة الاختيار يبقى في ذاكرة الصفحة حتى إغلاقها.</small></main><script type="module">// Local prototype, not deployed. No live credentials or destination IDs.
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3/';
 const FOLDER = 'application/vnd.google-apps.folder';
@@ -262,15 +262,29 @@ function openDriveUpload({config, getLinks, indicator, show, launch}){
 }
 
 const setupHash="ce341c5d9d8382401c3c9d30ea3251ff4c954071d2d9e0f63bdeed353dec5b18";
-const setup=document.querySelector('#setup'), begin=document.querySelector('#begin'), message=document.querySelector('#message');
+const setup=document.querySelector('#setup'), field=document.querySelector('#setup-code'), begin=document.querySelector('#begin'), message=document.querySelector('#message');
 const tell=t=>{message.textContent=t;};
-setup.onchange=()=>{begin.disabled=!setup.files.length;};
-begin.onclick=async()=>{const f=setup.files[0];if(!f||f.size>4096)return;begin.disabled=true;
- try {const bytes=await f.arrayBuffer();const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');if(hash!==setupHash)throw new Error();
+const refresh=()=>{begin.disabled=!setup.files.length&&!field.value.trim();};
+field.oninput=refresh;
+setup.onchange=()=>{const f=setup.files[0];refresh();
+ tell(f?'تم اختيار الملف: '+f.name+' ('+f.size+' بايت). اضغط «متابعة الإعداد».':'لم يُختَر ملف. اختر ملف الإعداد من التنزيلات.');};
+function readSetupBytes(file){return new Promise((resolve,reject)=>{
+ const r=new FileReader();let guard=setTimeout(()=>{reject(new Error('timeout'));r.abort();},3500);
+ const done=fn=>v=>{clearTimeout(guard); fn(v);};
+ r.onload=()=>done(resolve)(r.result);r.onerror=()=>done(reject)(new Error('read'));r.onabort=()=>done(reject)(new Error('read'));r.readAsArrayBuffer(file);
+});}
+function codeBytes(text){const clean=text.replace(/\s+/g,'');if(!/^OBS1\.[A-Za-z0-9_-]{20,1019}$/.test(clean))throw new Error('code');
+ const b64=clean.slice(5).replace(/-/g,'+').replace(/_/g,'/');
+ return Uint8Array.from(atob(b64),s=>s.charCodeAt(0));}
+begin.onclick=async()=>{const f=setup.files[0], pasted=field.value.trim(); if(!pasted && (!f||f.size>4096)){tell('الصق رمز إعداد الاختبار كما وصل إليك.');return;}begin.disabled=true;tell('جارٍ التحقق من إعداد الاختبار…');
+ try {if(!crypto.subtle||typeof HTMLDialogElement==='undefined'||typeof HTMLDialogElement.prototype.showModal!=='function'){tell('افتح رابط الصفحة مباشرة في Chrome، وليس داخل تيليجرام.');return;}
+ let bytes;try{bytes=pasted?codeBytes(pasted):await readSetupBytes(f);}catch{tell(pasted?'رمز إعداد الاختبار غير صالح. انسخه كاملًا من رسالة الإعداد.':'تعذّرت قراءة الملف. الصق رمز إعداد الاختبار بدلًا منه.');return;}
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');if(hash!==setupHash)throw new Error();
  const c=JSON.parse(new TextDecoder().decode(bytes)),meta=validateConfigMetadata(c);if(!ID.test(c.parent)||!ID.test(c.folder)||meta.mode!=='link-trial')throw new Error();
+ field.value=''; setup.value='';
  const browserKey=await enterPickerKey();if(!browserKey)return; if(!/^AIza[A-Za-z0-9_-]{30,}$/.test(browserKey)){tell('أدخل مفتاح أداة Google Picker المقيّد للموقع، وليس Client Secret.');return;}
  const drive='https://drive.google.com/drive/folders/';const links=Object.freeze({root:drive+meta.root,'s:01-1':drive+c.parent,'i:1-1-1-1':drive+c.folder});
  openDriveUpload({config:{...meta,browserKey},getLinks:()=>links,indicator:{code:'1-1-1-1',standard:'01-1',label:'الخطة التشغيلية الشاملة'},show:tell,launch:begin});
- }catch{tell('ملف الإعداد غير مطابق. اختر الملف المرفق كما هو.');}finally{begin.disabled=!setup.files.length;}
+ }catch{tell(pasted?'رمز إعداد الاختبار غير مطابق. الصقه كما وصلك.':'ملف الإعداد غير مطابق. اختر الملف المرفق كما هو.');}finally{refresh();}
 };
 </script></body></html>
